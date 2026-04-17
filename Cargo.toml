@@ -18,7 +18,9 @@ members = [
     "warpgate-protocol-mysql",
     "warpgate-protocol-postgres",
     "warpgate-protocol-ssh",
+    "warpgate-session-manager",
     "warpgate-sso",
+    "warpgate-vault",
     "warpgate-web",
 ]
 default-members = ["warpgate"]

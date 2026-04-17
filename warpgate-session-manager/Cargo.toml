@@ -1,0 +1,14 @@
+[package]
+edition = "2021"
+license = "Apache-2.0"
+name = "warpgate-session-manager"
+version = "0.22.0-beta.6"
+publish = false
+
+[dependencies]
+serde.workspace = true
+tokio.workspace = true
+tokio.features = ["time", "sync"]
+tracing.workspace = true
+uuid.workspace = true
+warpgate-common = { path = "../warpgate-common" }

@@ -1,0 +1,20 @@
+[package]
+edition = "2021"
+license = "Apache-2.0"
+name = "warpgate-vault"
+version = "0.22.0-beta.6"
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+data-encoding.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+reqwest.features = ["json"]
+russh.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+warpgate-common = { path = "../warpgate-common" }

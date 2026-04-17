@@ -1,6 +1,7 @@
 mod defaults;
 mod target;
 
+use std::collections::HashMap;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -601,6 +602,61 @@ impl Default for LogConfig {
     }
 }
 
+#[derive(Debug, Deserialize, Serialize, Clone, Default, JsonSchema)]
+pub struct SessionLifetimeConfig {
+    pub enabled: bool,
+    #[serde(default = "_default_vault_warn_before")]
+    pub warn_before_secs: u64,
+    #[serde(default = "_default_vault_check_interval")]
+    pub check_interval_secs: u64,
+}
+
+impl SessionLifetimeConfig {
+    pub fn warn_before(&self) -> Duration {
+        Duration::from_secs(self.warn_before_secs)
+    }
+}
+
+fn _default_vault_warn_before() -> u64 {
+    300
+}
+fn _default_vault_check_interval() -> u64 {
+    30
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, Default, JsonSchema)]
+pub struct VaultSshCaConfig {
+    pub enabled: bool,
+    pub address: String,
+    #[serde(skip_serializing, default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub token_env: Option<String>,
+    pub mount_path: String,
+    pub role: String,
+    #[serde(default)]
+    pub tls_skip_verify: bool,
+    #[serde(default)]
+    pub ca_cert_path: Option<PathBuf>,
+    #[serde(default)]
+    pub role_mapping: HashMap<String, String>,
+    #[serde(default)]
+    pub session_lifetime: Option<SessionLifetimeConfig>,
+}
+
+impl VaultSshCaConfig {
+    pub fn validate(&self) -> Result<(), crate::WarpgateError> {
+        if let Some(sl) = &self.session_lifetime {
+            if sl.enabled && !self.enabled {
+                return Err(crate::WarpgateError::Other(anyhow::anyhow!(
+                    "session_lifetime richiede vault_ssh_ca.enabled = true"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone, JsonSchema)]
 pub struct WarpgateConfigStore {
     #[serde(default)]
@@ -633,6 +689,9 @@ pub struct WarpgateConfigStore {
 
     #[serde(default)]
     pub log: LogConfig,
+
+    #[serde(default)]
+    pub vault_ssh_ca: Option<VaultSshCaConfig>,
 }
 
 impl Default for WarpgateConfigStore {
@@ -648,6 +707,7 @@ impl Default for WarpgateConfigStore {
             mysql: <_>::default(),
             postgres: <_>::default(),
             log: <_>::default(),
+            vault_ssh_ca: None,
         }
     }
 }
