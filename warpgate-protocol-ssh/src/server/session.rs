@@ -38,6 +38,8 @@ use super::channel_writer::ChannelWriter;
 use super::russh_handler::ServerHandlerEvent;
 use super::service_output::{ansi_paint, ServiceOutput};
 use super::session_handle::SessionHandleCommand;
+#[allow(unused_imports)]
+use warpgate_session_manager;
 use crate::compat::ContextExt;
 use crate::server::get_allowed_auth_methods;
 use crate::server::service_output::ERASE_PROGRESS_SPINNER;
@@ -108,6 +110,7 @@ pub struct ServerSession {
     keyboard_interactive_state: KeyboardInteractiveState,
     cached_successful_ticket_auth: Option<CachedSuccessfulTicketAuth>,
     allowed_auth_methods: MethodSet,
+    vault_ui_event_tx: tokio::sync::broadcast::Sender<warpgate_session_manager::UiEvent>,
 }
 
 fn session_debug_tag(id: &SessionId, remote_address: &SocketAddr) -> String {
@@ -140,6 +143,8 @@ impl ServerSession {
             .subscribe(|e| !matches!(e, Event::ConsoleInput(_)))
             .await;
 
+        let (vault_ui_event_tx, _) = tokio::sync::broadcast::channel(32);
+
         let mut this = Self {
             id,
             username: None,
@@ -167,6 +172,7 @@ impl ServerSession {
             keyboard_interactive_state: KeyboardInteractiveState::None,
             cached_successful_ticket_auth: None,
             allowed_auth_methods: get_allowed_auth_methods(services).await?,
+            vault_ui_event_tx,
         };
 
         let mut so_rx = this.service_output.subscribe();
@@ -809,6 +815,9 @@ impl ServerSession {
                 .await?;
             }
             RCEvent::Done => {}
+            RCEvent::VaultCertSigned { expiry, serial } => {
+                self.maybe_start_vault_session_manager(expiry, serial).await;
+            }
             RCEvent::ExtendedData { channel, data, ext } => {
                 if let Some(recorder) = self.channel_recorders.get_mut(&channel) {
                     if let Err(error) = recorder
@@ -1903,6 +1912,68 @@ impl ServerSession {
             .await;
 
         self.session_handle = None;
+    }
+
+    async fn maybe_start_vault_session_manager(
+        &self,
+        expiry: std::time::SystemTime,
+        serial: String,
+    ) {
+        use tokio::sync::{mpsc, oneshot};
+        use warpgate_session_manager::{ManagedSession, run_session_monitor};
+
+        let vault_config = self.services.config.lock().await
+            .store.vault_ssh_ca.clone();
+        let lifetime_cfg = match vault_config
+            .as_ref()
+            .and_then(|vc| vc.session_lifetime.as_ref())
+            .filter(|sl| sl.enabled)
+        {
+            Some(cfg) => cfg.clone(),
+            None => return,
+        };
+
+        let username = self.username.clone().unwrap_or_default();
+        let target_name = match &self.target {
+            TargetSelection::Found(t, _) => t.name.clone(),
+            _ => String::from("unknown"),
+        };
+
+        // Wire stderr messages to the user's terminal via service_output
+        let (ssh_stderr_tx, mut ssh_stderr_rx) = mpsc::channel::<Vec<u8>>(32);
+        let output_sender = self.service_output.sender();
+        tokio::spawn(async move {
+            while let Some(msg) = ssh_stderr_rx.recv().await {
+                let _ = output_sender.send(bytes::Bytes::from(msg));
+            }
+        });
+
+        // shutdown_tx → abort the remote client
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+        let rc_abort_tx = self.rc_abort_tx.clone();
+        tokio::spawn(async move {
+            if shutdown_rx.await.is_ok() {
+                let _ = rc_abort_tx.send(());
+            }
+        });
+
+        let managed = ManagedSession::new(
+            self.id,
+            username,
+            target_name,
+            serial,
+            expiry,
+            lifetime_cfg.warn_before(),
+            ssh_stderr_tx,
+            self.vault_ui_event_tx.clone(),
+            shutdown_tx,
+        );
+
+        tokio::spawn(async move {
+            run_session_monitor(managed, &lifetime_cfg).await;
+        });
+
+        info!(session_id = %self.id, "Vault session manager started");
     }
 }
 

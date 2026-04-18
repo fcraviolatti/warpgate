@@ -75,6 +75,10 @@ impl ServiceOutput {
     pub fn subscribe(&self) -> broadcast::Receiver<Bytes> {
         self.output_tx.subscribe()
     }
+
+    pub fn sender(&self) -> broadcast::Sender<Bytes> {
+        self.output_tx.clone()
+    }
 }
 
 impl Drop for ServiceOutput {

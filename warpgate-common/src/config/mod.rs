@@ -812,5 +812,12 @@ impl WarpgateConfig {
                 warn!("Set the external port via the `http.external_port`, `ssh.external_port` or `mysql.external_port` options.");
             }
         }
+
+        if let Some(ref vc) = self.store.vault_ssh_ca {
+            if let Err(e) = vc.validate() {
+                // Emit as error-level log; callers should also call validate() and handle the result.
+                tracing::error!("{e}");
+            }
+        }
     }
 }

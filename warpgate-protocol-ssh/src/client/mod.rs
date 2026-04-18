@@ -91,6 +91,10 @@ pub enum RCEvent {
     },
     ConnectionError(ConnectionError),
     // ForwardedTCPIP(Uuid, DirectTCPIPParams),
+    VaultCertSigned {
+        expiry: std::time::SystemTime,
+        serial: String,
+    },
     Done,
     HostKeyReceived(PublicKey),
     HostKeyUnknown(PublicKey, oneshot::Sender<bool>),
@@ -553,7 +557,34 @@ impl RemoteClient {
 
                     let mut auth_result = false;
                     let mut auth_error_msg: Option<String> = None;
-                    match ssh_options.auth {
+
+                    // Vault SSH CA: intercept auth when globally enabled
+                    let vault_enabled = {
+                        let cfg = self.services.config.lock().await;
+                        cfg.store.vault_ssh_ca.as_ref().map_or(false, |vc| vc.enabled)
+                    };
+                    if vault_enabled {
+                        let vault_cfg = self.services.config.lock().await
+                            .store.vault_ssh_ca.clone().expect("vault config checked above");
+                        match self.try_vault_auth(&mut session, &ssh_options, &vault_cfg).await {
+                            Ok((result, expiry, serial)) => {
+                                auth_result = result;
+                                if auth_result {
+                                    let _ = self.tx.send(RCEvent::VaultCertSigned { expiry, serial });
+                                } else {
+                                    auth_error_msg = Some(
+                                        "Vault SSH CA: authentication rejected by the SSH target".into()
+                                    );
+                                }
+                            }
+                            Err(e) => {
+                                error!(?e, "Vault SSH CA authentication failed");
+                                auth_error_msg = Some(format!("Vault SSH CA error: {e}"));
+                            }
+                        }
+                    }
+
+                    if !vault_enabled { match ssh_options.auth {
                         SSHTargetAuth::Password(auth) => {
                             let response = session
                                     .authenticate_password(
@@ -669,7 +700,7 @@ impl RemoteClient {
                                 auth_error_msg = Some("EC2 Instance Connect authentication was rejected by the SSH target".into());
                             }
                         }
-                    }
+                    } } // close `if !vault_enabled { match`
 
                     if !auth_result {
                         let reason = auth_error_msg.unwrap_or_else(|| "Authentication was rejected by the SSH target".to_string());
@@ -915,6 +946,67 @@ impl RemoteClient {
 
     fn _on_disconnect(&mut self) {
         self.set_disconnected();
+    }
+
+    async fn try_vault_auth(
+        &self,
+        session: &mut Handle<ClientHandler>,
+        ssh_options: &TargetSSHOptions,
+        vault_cfg: &warpgate_common::VaultSshCaConfig,
+    ) -> Result<(bool, std::time::SystemTime, String), ConnectionError> {
+        use std::sync::Arc;
+        use warpgate_vault::{EphemeralKeypair, VaultClient, VaultError, parse_expiry_from_cert};
+
+        let keypair = EphemeralKeypair::generate()
+            .map_err(|e| ConnectionError::Io(std::io::Error::other(e.to_string())))?;
+
+        let vault_client = VaultClient::from_config(vault_cfg)
+            .map_err(|e| ConnectionError::Io(std::io::Error::other(e.to_string())))?;
+
+        // Determine Vault role: check role_mapping by username, fallback to default
+        let vault_role = vault_cfg
+            .role_mapping
+            .get(&ssh_options.username)
+            .cloned()
+            .unwrap_or_else(|| vault_cfg.role.clone());
+
+        let mut metadata = std::collections::HashMap::new();
+        metadata.insert("warpgate_target".into(), ssh_options.host.clone());
+        metadata.insert("warpgate_user".into(), ssh_options.username.clone());
+
+        let signed = vault_client
+            .sign_ssh_key(
+                &keypair.public_key_openssh,
+                &vault_role,
+                &[ssh_options.username.as_str()],
+                None,
+                metadata,
+            )
+            .await
+            .map_err(|e| ConnectionError::Io(std::io::Error::other(e.to_string())))?;
+
+        let expiry = parse_expiry_from_cert(&signed.signed_key)
+            .map_err(|e| ConnectionError::Io(std::io::Error::other(e.to_string())))?;
+
+        let certificate = russh::keys::Certificate::from_openssh(&signed.signed_key)
+            .map_err(ConnectionError::Key)?;
+
+        let private_key = Arc::new(keypair.private_key);
+        let response = session
+            .authenticate_openssh_cert(
+                ssh_options.username.clone(),
+                private_key,
+                certificate,
+            )
+            .await
+            .map_err(ConnectionError::Ssh)?;
+
+        let authenticated = self
+            ._handle_auth_result(session, ssh_options.username.clone(), response)
+            .await
+            .unwrap_or(false);
+
+        Ok((authenticated, expiry, signed.serial_number))
     }
 }
 
