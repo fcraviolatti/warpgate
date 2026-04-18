@@ -231,3 +231,172 @@ pub fn parse_expiry_from_cert(signed_key: &str) -> Result<SystemTime, VaultError
 
     Ok(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(valid_before))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::time::{Duration, SystemTime};
+
+    use wiremock::matchers::{body_partial_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use warpgate_common::VaultSshCaConfig;
+
+    use super::*;
+
+    fn make_config(address: &str) -> VaultSshCaConfig {
+        VaultSshCaConfig {
+            enabled: true,
+            address: address.to_string(),
+            token: Some("test-token".into()),
+            mount_path: "ssh-test".into(),
+            role: "test-role".into(),
+            ..Default::default()
+        }
+    }
+
+    // Minimal ed25519 OpenSSH certificate built by hand for parse_expiry tests.
+    // This is a zero-content cert with a known valid_before timestamp.
+    fn build_fake_ed25519_cert(valid_before: u64) -> String {
+        use data_encoding::BASE64;
+
+        let mut buf = Vec::new();
+
+        let write_string = |buf: &mut Vec<u8>, s: &[u8]| {
+            buf.extend_from_slice(&(s.len() as u32).to_be_bytes());
+            buf.extend_from_slice(s);
+        };
+        let write_u32 = |buf: &mut Vec<u8>, v: u32| buf.extend_from_slice(&v.to_be_bytes());
+        let write_u64 = |buf: &mut Vec<u8>, v: u64| buf.extend_from_slice(&v.to_be_bytes());
+
+        write_string(&mut buf, b"ssh-ed25519-cert-v01@openssh.com"); // cert_type
+        write_string(&mut buf, b"nonce123");                          // nonce
+        write_string(&mut buf, &[0u8; 32]);                           // ed25519 public key (32 bytes)
+        write_u64(&mut buf, 42);                                      // serial
+        write_u32(&mut buf, 1);                                       // type = user
+        write_string(&mut buf, b"test-key-id");                       // key_id
+        write_string(&mut buf, b"");                                  // valid_principals (empty)
+        write_u64(&mut buf, 0);                                       // valid_after
+        write_u64(&mut buf, valid_before);                            // valid_before
+
+        format!(
+            "ssh-ed25519-cert-v01@openssh.com {}",
+            BASE64.encode(&buf)
+        )
+    }
+
+    // --- parse_expiry_from_cert ---
+
+    #[test]
+    fn parse_expiry_known_timestamp() {
+        let ts = 1_700_000_000u64;
+        let cert = build_fake_ed25519_cert(ts);
+        let expiry = parse_expiry_from_cert(&cert).expect("should parse");
+        let expected = SystemTime::UNIX_EPOCH + Duration::from_secs(ts);
+        assert_eq!(expiry, expected);
+    }
+
+    #[test]
+    fn parse_expiry_no_expiry() {
+        let cert = build_fake_ed25519_cert(u64::MAX);
+        let expiry = parse_expiry_from_cert(&cert).expect("should parse");
+        // Should be approximately 1 year from now
+        let now = SystemTime::now();
+        assert!(expiry > now + Duration::from_secs(300 * 24 * 3600));
+    }
+
+    #[test]
+    fn parse_expiry_bad_base64() {
+        let err = parse_expiry_from_cert("ssh-ed25519-cert-v01@openssh.com !!!notbase64");
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn parse_expiry_missing_b64_field() {
+        let err = parse_expiry_from_cert("no-space-here");
+        assert!(err.is_err());
+    }
+
+    // --- VaultClient::sign_ssh_key ---
+
+    #[tokio::test]
+    async fn sign_ssh_key_success() {
+        let server = MockServer::start().await;
+
+        let fake_cert = build_fake_ed25519_cert(9_999_999_999);
+        Mock::given(method("POST"))
+            .and(path("/v1/ssh-test/sign/test-role"))
+            .and(header("X-Vault-Token", "test-token"))
+            .and(body_partial_json(serde_json::json!({
+                "cert_type": "user"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {
+                    "signed_key": fake_cert,
+                    "serial_number": "serial-abc"
+                },
+                "lease_duration": 3600
+            })))
+            .mount(&server)
+            .await;
+
+        let cfg = make_config(&server.uri());
+        let client = VaultClient::from_config(&cfg).expect("build client");
+        let result = client
+            .sign_ssh_key("ssh-ed25519 AAAA...", "test-role", &["ubuntu"], None, HashMap::new())
+            .await
+            .expect("sign should succeed");
+
+        assert_eq!(result.serial_number, "serial-abc");
+        assert_eq!(result.lease_duration, 3600);
+    }
+
+    #[tokio::test]
+    async fn sign_ssh_key_401_returns_error() {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/v1/ssh-test/sign/test-role"))
+            .respond_with(ResponseTemplate::new(403).set_body_string(r#"{"errors":["permission denied"]}"#))
+            .mount(&server)
+            .await;
+
+        let cfg = make_config(&server.uri());
+        let client = VaultClient::from_config(&cfg).expect("build client");
+        let err = client
+            .sign_ssh_key("ssh-ed25519 AAAA...", "test-role", &["ubuntu"], None, HashMap::new())
+            .await
+            .expect_err("should fail with 403");
+
+        assert!(matches!(err, VaultError::VaultApi { status: 403, .. }));
+    }
+
+    #[test]
+    fn from_config_missing_token_returns_error() {
+        let cfg = VaultSshCaConfig {
+            enabled: true,
+            address: "http://vault:8200".into(),
+            token: None,
+            token_env: None,
+            mount_path: "ssh".into(),
+            role: "role".into(),
+            ..Default::default()
+        };
+        let err = VaultClient::from_config(&cfg).expect_err("should fail");
+        assert!(matches!(err, VaultError::MissingToken));
+    }
+
+    #[test]
+    fn from_config_token_env_not_found() {
+        let cfg = VaultSshCaConfig {
+            enabled: true,
+            address: "http://vault:8200".into(),
+            token: None,
+            token_env: Some("VAULT_TOKEN_NONEXISTENT_12345".into()),
+            mount_path: "ssh".into(),
+            role: "role".into(),
+            ..Default::default()
+        };
+        let err = VaultClient::from_config(&cfg).expect_err("should fail");
+        assert!(matches!(err, VaultError::TokenEnvNotFound(_)));
+    }
+}

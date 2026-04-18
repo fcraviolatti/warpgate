@@ -5,6 +5,10 @@ name = "warpgate-vault"
 version = "0.22.0-beta.6"
 publish = false
 
+[dev-dependencies]
+wiremock = { version = "0.6", default-features = false }
+tokio = { version = "1", features = ["rt", "macros"] }
+
 [dependencies]
 anyhow.workspace = true
 data-encoding.workspace = true

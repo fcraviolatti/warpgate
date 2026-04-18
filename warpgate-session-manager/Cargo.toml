@@ -5,6 +5,9 @@ name = "warpgate-session-manager"
 version = "0.22.0-beta.6"
 publish = false
 
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+
 [dependencies]
 serde.workspace = true
 tokio.workspace = true
