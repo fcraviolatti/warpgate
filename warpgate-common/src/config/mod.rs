@@ -650,7 +650,7 @@ impl VaultSshCaConfig {
             if sl.enabled && !self.enabled {
                 return Err(crate::WarpgateError::Other(anyhow::anyhow!(
                     "session_lifetime richiede vault_ssh_ca.enabled = true"
-                )));
+                ).into()));
             }
         }
         Ok(())

@@ -1,4 +1,5 @@
 use russh::keys::{Algorithm, PrivateKey};
+use warpgate_common::helpers::rng::get_crypto_rng;
 
 use crate::error::VaultError;
 
@@ -11,7 +12,7 @@ pub struct EphemeralKeypair {
 impl EphemeralKeypair {
     pub fn generate() -> Result<Self, VaultError> {
         let private_key =
-            PrivateKey::random(&mut rand::rngs::OsRng, Algorithm::Ed25519)
+            PrivateKey::random(&mut get_crypto_rng(), Algorithm::Ed25519)
                 .map_err(|e| VaultError::KeyGen(e.to_string()))?;
 
         let public_key_openssh = {

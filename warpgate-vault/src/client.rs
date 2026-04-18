@@ -13,6 +13,7 @@ pub struct VaultClient {
     mount_path: String,
 }
 
+#[derive(Debug)]
 pub struct SignedCertificate {
     pub signed_key: String,
     pub lease_duration: u64,
