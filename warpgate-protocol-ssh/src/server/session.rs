@@ -1957,6 +1957,11 @@ impl ServerSession {
             }
         });
 
+        // Register the event sender in the global registry so WebSocket clients can subscribe
+        let vault_events = self.services.vault_events.clone();
+        let session_id = self.id;
+        vault_events.register(session_id, self.vault_ui_event_tx.clone()).await;
+
         let managed = ManagedSession::new(
             self.id,
             username,
@@ -1971,6 +1976,8 @@ impl ServerSession {
 
         tokio::spawn(async move {
             run_session_monitor(managed, &lifetime_cfg).await;
+            // Deregister after the monitor loop ends (cert expired or session closed)
+            vault_events.deregister(&session_id).await;
         });
 
         info!(session_id = %self.id, "Vault session manager started");

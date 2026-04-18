@@ -31,4 +31,8 @@ pub fn admin_api_app() -> impl IntoEndpoint {
             "/sessions/changes",
             crate::api::sessions_list::api_get_sessions_changes_stream,
         )
+        .at(
+            "/sessions/:id/vault-events",
+            crate::api::vault_events::api_get_vault_session_events,
+        )
 }

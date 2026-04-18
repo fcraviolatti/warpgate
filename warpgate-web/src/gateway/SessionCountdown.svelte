@@ -1,35 +1,51 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onMount, onDestroy } from 'svelte'
 
   export let sessionId: string
-  export let websocket: WebSocket
 
   let remainingSecs: number | null = null
   let isWarning = false
   let isTerminated = false
+  let ws: WebSocket | null = null
 
-  function onMessage(event: MessageEvent) {
-    let msg: Record<string, unknown>
-    try {
-      msg = JSON.parse(event.data as string)
-    } catch {
-      return
-    }
-    if (msg.session_id !== sessionId) return
+  onMount(() => {
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const url = `${protocol}//${location.host}/@warpgate/admin/api/sessions/${sessionId}/vault-events`
+    ws = new WebSocket(url)
 
-    if (msg.type === 'session_tick') {
-      remainingSecs = msg.remaining_secs as number
-    } else if (msg.type === 'session_warning') {
-      remainingSecs = msg.remaining_secs as number
-      isWarning = true
-    } else if (msg.type === 'session_terminated') {
-      isTerminated = true
-      remainingSecs = 0
-    }
-  }
+    ws.addEventListener('message', (event: MessageEvent) => {
+      let msg: Record<string, unknown>
+      try {
+        msg = JSON.parse(event.data as string)
+      } catch {
+        return
+      }
 
-  websocket.addEventListener('message', onMessage)
-  onDestroy(() => websocket.removeEventListener('message', onMessage))
+      if (msg.type === 'session_tick') {
+        remainingSecs = msg.remaining_secs as number
+      } else if (msg.type === 'session_warning') {
+        remainingSecs = msg.remaining_secs as number
+        isWarning = true
+      } else if (msg.type === 'session_terminated') {
+        isTerminated = true
+        remainingSecs = 0
+        ws?.close()
+      } else if (msg.type === 'not_available') {
+        // No Vault session manager active for this session
+        ws?.close()
+        ws = null
+      }
+    })
+
+    ws.addEventListener('error', () => {
+      ws = null
+    })
+  })
+
+  onDestroy(() => {
+    ws?.close()
+    ws = null
+  })
 
   function formatTime(secs: number): string {
     const m = Math.floor(secs / 60).toString().padStart(2, '0')

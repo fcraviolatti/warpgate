@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 warpgate-common = { path = "../warpgate-common" }
 warpgate-db-entities = { path = "../warpgate-db-entities" }
+warpgate-session-manager = { path = "../warpgate-session-manager" }
 warpgate-db-migrations = { path = "../warpgate-db-migrations" }
 warpgate-ldap = { path = "../warpgate-ldap" }
 

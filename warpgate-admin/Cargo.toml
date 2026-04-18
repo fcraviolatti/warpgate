@@ -31,6 +31,7 @@ warpgate-common = { path = "../warpgate-common" }
 warpgate-common-http = { path = "../warpgate-common-http" }
 warpgate-tls = { path = "../warpgate-tls" }
 warpgate-core = { path = "../warpgate-core" }
+warpgate-session-manager = { path = "../warpgate-session-manager" }
 warpgate-db-entities = { path = "../warpgate-db-entities" }
 warpgate-ldap = { path = "../warpgate-ldap" }
 warpgate-protocol-ssh = { path = "../warpgate-protocol-ssh" }

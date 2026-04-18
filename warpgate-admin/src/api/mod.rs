@@ -24,6 +24,7 @@ mod targets;
 mod tickets_detail;
 mod tickets_list;
 pub mod users;
+pub mod vault_events;
 
 pub use warpgate_common::api::AnySecurityScheme;
 

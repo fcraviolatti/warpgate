@@ -9,6 +9,7 @@ use warpgate_common::{GlobalParams, WarpgateConfig};
 use crate::db::{connect_to_db, populate_db};
 use crate::rate_limiting::RateLimiterRegistry;
 use crate::recordings::SessionRecordings;
+use crate::vault_events::VaultEventRegistry;
 use crate::{AuthStateStore, ConfigProviderEnum, DatabaseConfigProvider, State};
 
 #[derive(Clone)]
@@ -22,6 +23,7 @@ pub struct Services {
     pub admin_token: Arc<Mutex<Option<String>>>,
     pub rate_limiter_registry: Arc<Mutex<RateLimiterRegistry>>,
     pub global_params: Arc<GlobalParams>,
+    pub vault_events: VaultEventRegistry,
 }
 
 impl Services {
@@ -67,6 +69,7 @@ impl Services {
             auth_state_store,
             admin_token: Arc::new(Mutex::new(admin_token)),
             global_params: Arc::new(params),
+            vault_events: VaultEventRegistry::new(),
         })
     }
 }
