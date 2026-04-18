@@ -963,16 +963,26 @@ impl RemoteClient {
         let vault_client = VaultClient::from_config(vault_cfg)
             .map_err(|e| ConnectionError::Io(std::io::Error::other(e.to_string())))?;
 
-        // Determine Vault role: check role_mapping by username, fallback to default
-        let vault_role = vault_cfg
-            .role_mapping
-            .get(&ssh_options.username)
+        // Determine Vault role: match user's Warpgate roles against role_mapping, fallback to default
+        let user_roles = self
+            .services
+            .config_provider
+            .lock()
+            .await
+            .get_user_roles(&ssh_options.username)
+            .await
+            .unwrap_or_default();
+
+        let vault_role = user_roles
+            .iter()
+            .find_map(|r| vault_cfg.role_mapping.get(r))
             .cloned()
             .unwrap_or_else(|| vault_cfg.role.clone());
 
         let mut metadata = std::collections::HashMap::new();
         metadata.insert("warpgate_target".into(), ssh_options.host.clone());
         metadata.insert("warpgate_user".into(), ssh_options.username.clone());
+        metadata.insert("warpgate_session".into(), self.id.to_string());
 
         let signed = vault_client
             .sign_ssh_key(

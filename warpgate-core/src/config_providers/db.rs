@@ -558,6 +558,37 @@ impl ConfigProvider for DatabaseConfigProvider {
         Ok(intersect)
     }
 
+    async fn get_user_roles(&mut self, username: &str) -> Result<Vec<String>, WarpgateError> {
+        let db = self.db.lock().await;
+
+        let user_model = entities::User::Entity::find()
+            .filter(entities::User::Column::Username.eq(username))
+            .one(&*db)
+            .await?;
+
+        let Some(user_model) = user_model else {
+            return Ok(vec![]);
+        };
+
+        let assignments = entities::UserRoleAssignment::Entity::find_active()
+            .filter(entities::UserRoleAssignment::Column::UserId.eq(user_model.id))
+            .all(&*db)
+            .await?;
+
+        let role_ids: Vec<Uuid> = assignments.iter().map(|a| a.role_id).collect();
+
+        let roles: Vec<String> = entities::Role::Entity::find()
+            .filter(entities::Role::Column::Id.is_in(role_ids))
+            .all(&*db)
+            .await?
+            .into_iter()
+            .map(Into::<Role>::into)
+            .map(|r| r.name)
+            .collect();
+
+        Ok(roles)
+    }
+
     async fn apply_sso_role_mappings(
         &mut self,
         username: &str,

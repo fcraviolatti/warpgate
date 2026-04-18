@@ -71,6 +71,9 @@ pub trait ConfigProvider {
         credential: Option<AuthCredential>,
     ) -> Result<(), WarpgateError>;
 
+    /// Returns the names of all roles assigned to the given user.
+    async fn get_user_roles(&mut self, username: &str) -> Result<Vec<String>, WarpgateError>;
+
     async fn validate_api_token(&mut self, token: &str) -> Result<Option<User>, WarpgateError>;
 }
 

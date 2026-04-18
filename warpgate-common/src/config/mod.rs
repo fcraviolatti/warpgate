@@ -814,10 +814,22 @@ impl WarpgateConfig {
         }
 
         if let Some(ref vc) = self.store.vault_ssh_ca {
-            if let Err(e) = vc.validate() {
-                // Emit as error-level log; callers should also call validate() and handle the result.
-                tracing::error!("{e}");
+            if !vc.enabled {
+                if let Some(ref sl) = vc.session_lifetime {
+                    if sl.enabled {
+                        warn!("vault_ssh_ca.session_lifetime.enabled is true but vault_ssh_ca.enabled is false — session lifetime will be ignored");
+                    }
+                }
             }
         }
+    }
+
+    /// Returns an error if the Vault SSH CA configuration is logically invalid.
+    /// Call this at startup to prevent boot with a broken configuration.
+    pub fn validate_vault(&self) -> Result<(), WarpgateError> {
+        if let Some(ref vc) = self.store.vault_ssh_ca {
+            vc.validate()?;
+        }
+        Ok(())
     }
 }

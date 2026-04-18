@@ -36,6 +36,7 @@ pub fn load_config(params: &GlobalParams, secure: bool) -> Result<WarpgateConfig
 
     info!("Using config: {:?}", params.config_path());
     config.validate();
+    config.validate_vault()?;
     Ok(config)
 }
 
