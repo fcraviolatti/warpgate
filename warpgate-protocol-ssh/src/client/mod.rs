@@ -25,7 +25,7 @@ use tracing::*;
 use uuid::Uuid;
 use warpgate_aws::AwsError;
 use warpgate_common::{SSHTargetAuth, SessionId, TargetSSHOptions};
-use warpgate_core::Services;
+use warpgate_core::{ConfigProvider, Services};
 
 use self::handler::ClientHandlerEvent;
 use super::{ChannelOperation, DirectTCPIPParams};
@@ -955,7 +955,7 @@ impl RemoteClient {
         vault_cfg: &warpgate_common::VaultSshCaConfig,
     ) -> Result<(bool, std::time::SystemTime, String), ConnectionError> {
         use std::sync::Arc;
-        use warpgate_vault::{EphemeralKeypair, VaultClient, VaultError, parse_expiry_from_cert};
+        use warpgate_vault::{EphemeralKeypair, VaultClient, parse_expiry_from_cert};
 
         let keypair = EphemeralKeypair::generate()
             .map_err(|e| ConnectionError::Io(std::io::Error::other(e.to_string())))?;
@@ -999,7 +999,7 @@ impl RemoteClient {
             .map_err(|e| ConnectionError::Io(std::io::Error::other(e.to_string())))?;
 
         let certificate = russh::keys::Certificate::from_openssh(&signed.signed_key)
-            .map_err(ConnectionError::Key)?;
+            .map_err(|e| ConnectionError::Io(std::io::Error::other(e.to_string())))?;
 
         let private_key = Arc::new(keypair.private_key);
         let response = session

@@ -1,5 +1,6 @@
+use futures::{SinkExt, StreamExt};
 use poem::handler;
-use poem::web::websocket::{Message, WebSocket};
+use poem::web::websocket::{Message, WebSocket, WebSocketStream};
 use poem::web::Data;
 use poem::IntoResponse;
 use uuid::Uuid;
@@ -23,7 +24,8 @@ pub async fn api_get_vault_session_events(
 
     Ok(ws
         .on_upgrade(|socket| async move {
-            let (mut sink, _) = socket.split();
+            let (mut sink, _): (futures::stream::SplitSink<WebSocketStream, Message>, _) =
+                socket.split();
 
             let Some(mut receiver) = receiver else {
                 // No Vault session manager active for this session — close immediately

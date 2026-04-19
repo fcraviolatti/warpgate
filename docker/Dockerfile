@@ -1,12 +1,14 @@
 # syntax=docker/dockerfile:1.3-labs
 # hadolint global ignore=DL3008
-FROM rust:1.94.1-bullseye@sha256:f4f82b80e5f2945fed4ba17af177c6d6be85d98cde38ff318fc7666ce4505617 AS build
+#FROM rust:1.95.0-trixie@sha256:4a7e3a0c309c9bab658e469f842711bd595fae484936bc5d605e08ca0c631bf4 AS build
+FROM rust:1.95.0-bullseye@sha256:949b0903defbfc4e374dc85f947b153859e9ee0104e425cd9a74d94474a9a335 AS build
 
 ENV DEBIAN_FRONTEND=noninteractive
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
     && apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates-java nodejs openjdk-17-jdk \
     && rm -rf /var/lib/apt/lists/* \
     && cargo install just
@@ -26,7 +28,7 @@ RUN just npm ci \
     && just npm run build \
     && cargo build --features mysql,postgres --release
 
-FROM debian:bullseye-20260406@sha256:bf53effcacca31b60ce97dabc67578f37e43075d716dc90804d3da3a80d2996c
+FROM debian:bullseye-20260406@sha256:b034993190d575d4173a405e347b7c210410bf9ac4e7a84734ae37a6cb488b04
 LABEL maintainer=heywoodlh
 ARG USER_ID=1000
 
@@ -34,6 +36,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN <<EOF
   set -xe
   apt-get -y update -qq
+  apt-get upgrade -y
   apt-get install --no-install-recommends --no-install-suggests -y \
     ca-certificates wget
   apt-get clean
@@ -42,6 +45,7 @@ EOF
 
 # RUN adduser warpgate --system --home /data
 RUN adduser warpgate --disabled-password --gecos "" --uid ${USER_ID} --home /data --shell /usr/sbin/nologin
+#RUN useradd --system --uid ${USER_ID} --home-dir /data --no-create-home --shell /usr/sbin/nologin warpgate
 
 COPY --from=build /opt/warpgate/target/release/warpgate /usr/local/bin/warpgate
 
